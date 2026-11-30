@@ -16,7 +16,9 @@ namespace SaturdayStudio
         private Transform _root;
         private TextMeshPro _title, _footer, _summary;
         private Row[] _rows;
+        private ResultPage _result;
         private Material _baseMat;
+        private Vector2 _glassScale = Vector2.one;
 
         private class Row
         {
@@ -36,8 +38,10 @@ namespace SaturdayStudio
             if (spot != null)
             {
                 // a TV in another apartment: its spot gives position, facing (local +z towards the viewer) and size
+                // its scale is the screen size relative to this layout (x: width, y: height); the content keeps its proportions
                 _root.SetPositionAndRotation(spot.position, spot.rotation);
-                _root.localScale = Vector3.one * spot.localScale.x;
+                _root.localScale = Vector3.one * Mathf.Min(spot.localScale.x, spot.localScale.y);
+                _glassScale = new Vector2(spot.localScale.x, spot.localScale.y) / _root.localScale.x;
             }
             else if (tv != null)
             {
@@ -49,7 +53,8 @@ namespace SaturdayStudio
             // so the viewer's right is local -x
             if (spot == null) _root.rotation = Quaternion.identity;
 
-            Quad("Glass", new Vector3(0, 0, 0), new Vector2(W + 0.04f, H + 0.04f), new Color(0.05f, 0.08f, 0.11f), 0.6f);
+            // the glass fills the TV's whole screen
+            Quad("Glass", new Vector3(0, 0, 0), new Vector2((W + 0.04f) * _glassScale.x, (H + 0.04f) * _glassScale.y), new Color(0.05f, 0.08f, 0.11f), 0.6f);
             _title = Text("Title", new Vector3(0, 0.25f, 0.004f), new Vector2(W - 0.08f, 0.12f), 0.75f, TextAlignmentOptions.Center);
             _footer = Text("Controls", new Vector3(0, -0.265f, 0.004f), new Vector2(W - 0.06f, 0.11f), 0.38f, TextAlignmentOptions.Center);
             _footer.enableAutoSizing = true;
@@ -139,7 +144,8 @@ namespace SaturdayStudio
             {
                 _title.text = "";
                 _footer.text = "";
-                _summary.text = MindState.Summary();
+                _summary.text = "";
+                if (_result == null) _result = ResultPage.Create(_root, new Vector3(0, 0, 0.002f), Quaternion.identity, 1f, false);
                 return;
             }
             if (!running)
@@ -158,12 +164,12 @@ namespace SaturdayStudio
             SetRow(2, $"Laundry  {p.Washed}/{p.ClothesTotal} washed · {p.Hung} hung", laundry);
             bool floor = FloorChore.Instance == null || !FloorChore.Instance.Disabled;
             ShowRow(3, floor);
-            if (floor) SetRow(3, $"Floor  {p.StainsClean}/{p.StainsTotal}", p.StainsTotal > 0 ? p.StainsClean / (float)p.StainsTotal : 1);
+            if (floor) SetRow(3, $"Floor  {p.StainsClean}/{p.StainsTotal} · scrub with the brush", p.StainsTotal > 0 ? p.StainsClean / (float)p.StainsTotal : 1);
 
             bool desktop = MindInput.Desktop;
             _footer.text = mind == Mind.ADHD
-                ? (desktop ? "Room going grey and blurry? press R / Space a few times  ·  hold T: watch"
-                           : "Room going grey and blurry? press any button a few times  ·  raise your left wrist: watch")
+                ? (desktop ? "Room going grey and blurry? press R / Space a few times"
+                           : "Room going grey and blurry? press any button a few times")
                 : (desktop ? "E: wash hands at the tap · check stove / door / washer  ·  G: straighten  ·  hold F: resist"
                            : "Hands under the tap: wash  ·  hand on stove / door / washer: check  ·  hold B: resist");
         }

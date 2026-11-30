@@ -252,13 +252,6 @@ namespace SaturdayStudio
             return null;
         }
 
-        private string ChoreHint(Garment g)
-        {
-            var a = ChoreFor(g);
-            if (a == null) return null;
-            return g.Current == Garment.State.Dirty ? "E / click: put it in the washing machine" : "E / click: hang it on the rack";
-        }
-
         private void FixedUpdate()
         {
             if (_held == null) return;
@@ -289,37 +282,14 @@ namespace SaturdayStudio
             HeldBody = null;
         }
 
-        private GUIStyle _style;
-
         private void OnGUI()
         {
             if (_body == null) return;
-            _style ??= new GUIStyle(GUI.skin.label) { fontSize = 16, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
             var c = new Vector2(Screen.width / 2f, Screen.height / 2f);
             GUI.color = _aimed != null || _held != null || _aimedTask != null ? new Color(0.44f, 0.72f, 0.64f) : Color.white;
             GUI.Box(new Rect(c.x - 4, c.y - 4, 8, 8), GUIContent.none);
             GUI.color = Color.white;
-
-            string chore = _held != null ? ChoreHint(_held.GetComponent<Garment>()) : null;
-            string hint = chore != null ? $"Carrying {Describe(_held)}  ·  {chore}"
-                : _held != null ? $"Carrying {Describe(_held)}  ·  E / click: drop  ·  Q / right click: throw"
-                : _aimed != null ? (GrabLock.CanGrab(_aimed) ? $"{Describe(_aimed)}  ·  E / click: pick up" : Describe(_aimed))
-                : _aimedTask != null ? (_aimedTask.Target.CanActivate ? $"{_aimedTask.Target.Label}  ·  E / click" : _aimedTask.Target.Label) : "";
-            if (hint.Length > 0) GUI.Label(new Rect(c.x - 300, c.y + 24, 600, 26), hint, _style);
-            // no other on-screen text: controls are on the TV, the time on the wall clock
-        }
-
-        private static string Describe(Rigidbody rb)
-        {
-            string n = rb.name.Replace("[Grab] ", "");
-            var dish = rb.GetComponent<Dish>();
-            if (n == "Cleaning Rag") return "Cleaning Rag (hold it on a floor stain)";
-            if (dish != null) return dish.IsDirty ? $"{n} (dirty → sink)" : $"{n} (clean)";
-            var g = rb.GetComponent<Garment>();
-            if (g != null)
-                return g.Current == Garment.State.Dirty ? $"{n} (dirty → washer)"
-                    : g.Current == Garment.State.Wet ? $"{n} (wet → drying rack)" : $"{n} (dry)";
-            return n;
+            // no on-screen text at all: the only words in the game are on the TV
         }
     }
 }

@@ -18,6 +18,12 @@ namespace SaturdayStudio.EditorTools
 
         static MindAssets() => EditorApplication.delayCall += Ensure;
 
+        private static void Keep(VolumeProfile p, VolumeComponent c)
+        {
+            c.name = c.GetType().Name;
+            AssetDatabase.AddObjectToAsset(c, p);
+        }
+
         [MenuItem("Saturday Studio/Create Mind Effect Assets")]
         public static void Ensure()
         {
@@ -37,6 +43,16 @@ namespace SaturdayStudio.EditorTools
                     AssetDatabase.AddObjectToAsset(c, p);
                 }
                 EditorUtility.SetDirty(p);
+                AssetDatabase.SaveAssets();
+            }
+
+            // panic look (VS2): colour fringes and grain
+            var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(ProfilePath);
+            if (profile != null && (!profile.Has<ChromaticAberration>() || !profile.Has<FilmGrain>()))
+            {
+                if (!profile.Has<ChromaticAberration>()) Keep(profile, profile.Add<ChromaticAberration>(true));
+                if (!profile.Has<FilmGrain>()) Keep(profile, profile.Add<FilmGrain>(true));
+                EditorUtility.SetDirty(profile);
                 AssetDatabase.SaveAssets();
             }
 

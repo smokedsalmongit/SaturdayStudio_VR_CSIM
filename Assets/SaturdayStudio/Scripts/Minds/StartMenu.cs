@@ -25,7 +25,7 @@ namespace SaturdayStudio
         private bool _ended;
         private MenuButton _adhd, _ocd, _start;
         private MenuButton[] _levels;
-        private TextMeshPro _title, _about, _info;
+        private TextMeshPro _title, _about;
         private bool _busy;
 
         /// <summary>The introduction happens in its own quiet room, away from the apartment.</summary>
@@ -77,44 +77,7 @@ namespace SaturdayStudio
             l.range = 9f;
             l.intensity = 1.4f;
             l.color = new Color(0.95f, 0.92f, 1f);
-
-            // explanation board, to the right of the menu and turned towards the player
-            _info = new GameObject("Introduction Text").AddComponent<TextMeshPro>();
-            _info.transform.SetParent(root, false);
-            _info.transform.position = IntroCenter + new Vector3(1.05f, 1.45f, 0.75f);
-            _info.transform.rotation = Quaternion.Euler(0, 40, 0);
-            _info.rectTransform.sizeDelta = new Vector2(0.95f, 0.95f);
-            _info.fontSize = 0.3f;
-            _info.enableAutoSizing = true;
-            _info.fontSizeMin = 0.15f;
-            _info.fontSizeMax = 0.3f;
-            _info.alignment = TextAlignmentOptions.TopLeft;
-            _info.textWrappingMode = TextWrappingModes.Normal;
-            _info.color = new Color(0.9f, 0.92f, 0.93f);
-        }
-
-        private string InfoText()
-        {
-            if (_ended) return MindState.Summary();
-            bool desktop = MindInput.Desktop;
-            string intro = "<b>A Saturday morning, lived through another mind</b>\n" +
-                           "<size=80%>It is 10:00. Friends arrive at 13:00. The apartment needs tidying: dishes, bed, laundry" +
-                           (_mind == Mind.OCD ? "" : ", floor") + ". The to-do list is on the TV, the time on the kitchen clock.</size>\n\n";
-            string move = desktop
-                ? "<size=75%><b>Controls</b>  WASD walk · mouse look · E / click: pick up, drop, use</size>\n"
-                : "<size=75%><b>Controls</b>  left stick: walk · right stick: turn · grip: grab (also from a distance) · trigger: use</size>\n";
-            if (_mind == Mind.ADHD)
-                return intro + "<color=#B9A6FF><b>VS1 · ADHD: attention drifts away</b></color>\n<size=80%>" +
-                       "Boring tasks are hard to start. Now and then your mind drifts off: the room turns grey and blurry and time speeds up. " +
-                       (desktop ? "Press R or Space a few times" : "Press any button a few times") + " to come back (or wait). " +
-                       "Other chores and your phone pull you away. " +
-                       (desktop ? "Hold T to look at your watch." : "Raise your left wrist to look at your watch.") + "</size>\n\n" + move;
-            if (_mind == Mind.OCD)
-                return intro + "<color=#7FD1C1><b>VS2 · OCD: attention gets stuck</b></color>\n<size=80%>" +
-                       "Touching dirty things makes your hands feel dirty; wash them under the kitchen tap. Doubts like \"is the stove off?\" pull you back to check. " +
-                       "Crooked things have to be straightened. " +
-                       (desktop ? "Hold F to resist an urge, press F twice to calm down." : "Hold B to resist an urge, press B twice to calm down.") + "</size>\n\n" + move;
-            return intro + "<size=80%>Choose whose Saturday you want to live, and how strong it is, then press Start.</size>\n\n" + move;
+            // no explanation board: the only words in the apartment are on the TV
         }
 
         private void OnDestroy()
@@ -206,7 +169,6 @@ namespace SaturdayStudio
             for (int i = 0; i < _levels.Length; i++) _levels[i].SetColor((int)_level == i ? LevelColor : Idle);
             _start.SetColor(_mind != Mind.None ? StartColor : Idle);
             _start.Enabled = _mind != Mind.None;
-            if (_info != null) _info.text = InfoText();
             _about.text = _mind == Mind.None ? "<color=#8A949A>Pick a mind first</color>"
                 : _ended ? $"<color=#8A949A>Play again as {MindState.Describe(_mind, _level)}</color>"
                 : $"<color=#8A949A>{MindState.Describe(_mind, _level)} · friends arrive at 13:00</color>";
@@ -262,9 +224,20 @@ namespace SaturdayStudio
 
         private System.Collections.IEnumerator BackToIntro()
         {
-            yield return new WaitForSeconds(4f); // hear the doorbell, glance at the TV
-            yield return FadeThen(() => PlayerRig.TeleportTo(IntroCenter + new Vector3(0, 0, -0.5f), 0f), true);
+            yield return new WaitForSeconds(5f); // hear the doorbell, glance at the results on the TV
+            yield return FadeThen(() =>
+            {
+                // the result page takes the centre of the intro room; the menu moves to the right to play again
+                var player = IntroCenter + new Vector3(0, 0, -0.5f);
+                var pagePos = IntroCenter + new Vector3(-0.3f, 1.5f, 1.2f);
+                ResultPage.Create(null, pagePos, Quaternion.LookRotation(Flat(player - pagePos)), 1.3f, true);
+                var menuPos = IntroCenter + new Vector3(1.05f, 1.15f, 0.5f);
+                _root.SetPositionAndRotation(menuPos, Quaternion.LookRotation(Flat(player - menuPos)));
+                PlayerRig.TeleportTo(player, 0f);
+            }, true);
         }
+
+        private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0, v.z);
     }
 
     /// <summary>One menu button: ray select / desktop E (via <see cref="TaskClickable"/>) or a hand touch in VR.</summary>

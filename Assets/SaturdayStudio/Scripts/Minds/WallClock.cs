@@ -3,25 +3,27 @@ using UnityEngine;
 namespace SaturdayStudio
 {
     /// <summary>
-    /// An analogue clock on the kitchen wall showing the in-game time (10:00 → 13:00). It ticks quietly;
+    /// An analogue clock standing on top of the TV (next to the to-do list) showing the in-game time (10:00 → 13:00). It ticks quietly;
     /// in VS1 its hands race during a zone-out, in VS2 it simply keeps going while the rituals eat the minutes.
     /// </summary>
     public class WallClock : MonoBehaviour
     {
         private Vector3 Center;
-        private const float Radius = 0.19f;
+        private const float Radius = 0.19f; // geometry size; the whole clock is scaled to its real size
 
         private Transform _hour, _minute;
         private float _nextTick;
 
         private void Start()
         {
-            Center = Spots.Pos("Clock", new Vector3(-0.2f, 1.95f, 2.49f));
-            var root = new GameObject("Wall Clock").transform;
-            root.position = Center;
-            // local +z points into the room: higher z = closer to the viewer
-            root.rotation = Spots.Rot("Clock", Quaternion.Euler(0, 180, 0));
+            var root = new GameObject("TV Clock").transform;
+            Place(root, out float size);
+            root.localScale = Vector3.one * (size / Radius);
+            Center = root.position;
 
+            // a small wooden foot so the clock stands on the TV
+            Part(PrimitiveType.Cube, "Foot", root, new Vector3(0, -Radius * 1.02f - 0.017f, -0.03f), Quaternion.identity,
+                new Vector3(Radius * 1.3f, 0.034f, 0.11f), new Color(0.45f, 0.31f, 0.2f));
             Part(PrimitiveType.Cylinder, "Rim", root, new Vector3(0, 0, -0.008f), Quaternion.Euler(90, 0, 0),
                 new Vector3(Radius * 2.15f, 0.012f, Radius * 2.15f), new Color(0.24f, 0.27f, 0.29f));
             Part(PrimitiveType.Cylinder, "Face", root, new Vector3(0, 0, 0.002f), Quaternion.Euler(90, 0, 0),
@@ -39,6 +41,50 @@ namespace SaturdayStudio
             Part(PrimitiveType.Cylinder, "Cap", root, new Vector3(0, 0, 0.03f), Quaternion.Euler(90, 0, 0),
                 new Vector3(0.025f, 0.005f, 0.025f), new Color(0.75f, 0.35f, 0.25f));
             Set(0);
+        }
+
+        /// <summary>
+        /// Stands the clock on top of the TV, centred on the screen and facing the same way (local +z towards the viewer).
+        /// Falls back to the old wall spot when there is no TV.
+        /// </summary>
+        private static void Place(Transform root, out float radius)
+        {
+            radius = 0.12f;
+            var spot = Spots.Find("TV Screen");
+            var tv = GameObject.Find("TV");
+            Vector3 topCenter;
+            Quaternion rot;
+            if (spot != null)
+            {
+                rot = spot.rotation;
+                // the screen content is 0.70 high in its own units, scaled by the spot (see TvScreen)
+                topCenter = spot.position + spot.up * (0.35f * spot.localScale.y) - spot.forward * 0.02f;
+            }
+            else if (tv != null && tv.GetComponent<Renderer>() != null)
+            {
+                var b = tv.GetComponent<Renderer>().bounds;
+                rot = Quaternion.identity;
+                topCenter = new Vector3(b.center.x, b.max.y, b.center.z);
+            }
+            else
+            {
+                root.position = Spots.Pos("Clock", new Vector3(-0.2f, 1.95f, 2.49f));
+                root.rotation = Spots.Rot("Clock", Quaternion.Euler(0, 180, 0));
+                radius = 0.19f;
+                return;
+            }
+            // find the real top of the TV casing just above the screen
+            float top = topCenter.y + 0.03f;
+            bool found = false;
+            var from = topCenter + Vector3.up * 0.25f;
+            foreach (var hit in Physics.RaycastAll(from, Vector3.down, 0.4f, ~0, QueryTriggerInteraction.Ignore))
+                if (hit.point.y > topCenter.y - 0.01f && hit.point.y < topCenter.y + 0.15f && hit.rigidbody == null)
+                {
+                    top = found ? Mathf.Max(top, hit.point.y) : hit.point.y;
+                    found = true;
+                }
+            root.rotation = rot;
+            root.position = new Vector3(topCenter.x, top + radius * 1.02f + 0.034f * radius / Radius, topCenter.z);
         }
 
         private static GameObject Part(PrimitiveType type, string name, Transform parent, Vector3 local, Quaternion rot, Vector3 scale, Color color)

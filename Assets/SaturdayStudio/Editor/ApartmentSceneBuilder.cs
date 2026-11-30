@@ -22,8 +22,13 @@ namespace SaturdayStudio.EditorTools
         public static void Build()
         {
             ApartmentMaterials.Run();
-            AssetDatabase.DeleteAsset(Target);
-            AssetDatabase.CopyAsset(Source, Target);
+            // overwrite the file in place, so the scene keeps its GUID (build settings and build profiles point at it)
+            if (AssetDatabase.LoadAssetAtPath<SceneAsset>(Target) != null)
+            {
+                System.IO.File.Copy(Source, Target, true);
+                AssetDatabase.ImportAsset(Target, ImportAssetOptions.ForceUpdate);
+            }
+            else AssetDatabase.CopyAsset(Source, Target);
             var scene = EditorSceneManager.OpenScene(Target);
 
             var studio = GameObject.Find("Saturday Studio").transform;
@@ -71,8 +76,9 @@ namespace SaturdayStudio.EditorTools
             var sinkBox = sinkZone.GetComponent<BoxCollider>();
             sinkBox.center = Vector3.zero;
             sinkBox.size = new Vector3(0.44f, 0.32f, 0.77f);
-            stream.position = new Vector3(2.47f, 0.94f, -1.3f);
-            stream.localScale = new Vector3(0.024f, 0.17f, 0.024f);
+            // straight down from the tip of the faucet's spout (x 2.51–2.53, z -1.267, underside y 1.135) to the basin
+            stream.position = new Vector3(2.52f, 0.95f, -1.267f);
+            stream.localScale = new Vector3(0.016f, 0.185f, 0.016f);
 
             // ---------- washing machine: the apartment's own appliance ----------
             var aptWasher = apt.transform.GetComponentsInChildren<Transform>(true).First(t => t.name == "4_Kitchen_WashMachine");
@@ -82,7 +88,7 @@ namespace SaturdayStudio.EditorTools
             display.localScale = Vector3.one * 0.8f;
             var output = new GameObject("Washer Output").transform;
             output.SetParent(chores, false);
-            output.position = new Vector3(1.62f, 0.35f, -2.05f);
+            output.position = new Vector3(2.38f, 0.08f, -2.78f); // into the wet-laundry basket beside the machine, at the end of the counter
             var washerZone = chores.GetComponentInChildren<WasherMachine>().transform;
             washerZone.SetPositionAndRotation(new Vector3(1.86f, 0.4f, -2.05f), Quaternion.Euler(0, 90, 0));
             var wm = new SerializedObject(washerZone.GetComponent<WasherMachine>());
@@ -108,7 +114,8 @@ namespace SaturdayStudio.EditorTools
             // ---------- drying rack on the balcony ----------
             var rackZone = chores.GetComponentInChildren<DryingRack>().transform;
             var rackOffset = rackZone.position - rack.position;
-            rack.SetPositionAndRotation(new Vector3(2.05f, 0, -7.65f), Quaternion.Euler(0, 90, 0));
+            // on the balcony, along the railing, visible through the open balcony door
+            rack.SetPositionAndRotation(new Vector3(0.3f, -0.03f, -8.25f), Quaternion.Euler(0, 90, 0));
             rackZone.SetPositionAndRotation(rack.position + Quaternion.Euler(0, 90, 0) * rackOffset, Quaternion.Euler(0, 90, 0));
 
             // ---------- the note on the fridge ----------
@@ -150,17 +157,20 @@ namespace SaturdayStudio.EditorTools
 
             // ---------- movable things ----------
             PlaceGrabbables(grabs);
+            Mess.Add(grabs, props);
 
             // ---------- spots the runtime systems read ----------
             var spots = new GameObject("Spots").transform;
             spots.SetParent(studio, false);
-            Spot(spots, "Tap", new Vector3(2.44f, 0.98f, -1.3f));
+            Spot(spots, "Tap", new Vector3(2.515f, 1.0f, -1.267f));
             Spot(spots, "Stove", new Vector3(2.15f, 0.93f, -0.48f), target: apt.transform.GetComponentsInChildren<Transform>(true).First(t => t.name == "4_Kitchen_Cooktop").gameObject);
             Spot(spots, "Front Door", new Vector3(-0.8f, 1.0f, 0.9f), target: null);
             Spot(spots, "Washer Door", new Vector3(2.08f, 0.42f, -2.05f), target: drum.gameObject);
             Spot(spots, "Dish Rack", new Vector3(2.44f, 0.905f, -2.05f));
             Spot(spots, "Clock", new Vector3(-0.585f, 2.37f, -2.45f), Quaternion.Euler(0, 90, 0));
-            Spot(spots, "TV Screen", new Vector3(-0.335f, 0.805f, -5.16f), Quaternion.Euler(0, 90, 0), 0.78f);
+            // on the TV's own screen: the panel's front face is at x -0.408, the glass y 0.555–1.04, z -5.645…-4.665
+            Spot(spots, "TV Screen", new Vector3(-0.405f, 0.7975f, -5.155f), Quaternion.Euler(0, 90, 0));
+            Spots_Find(spots, "TV Screen").localScale = new Vector3(0.79f, 0.693f, 1f);
             Spot(spots, "Rag", new Vector3(1.8f, 0.04f, -1.0f));
             Spot(spots, "City", new Vector3(0, 0, -9.2f), Quaternion.Euler(0, 90, 0));
             var spawn = new GameObject("Player Spawn").transform;
@@ -191,6 +201,8 @@ namespace SaturdayStudio.EditorTools
             EditorBuildSettings.scenes = list.ToArray();
         }
 
+        private static Transform Spots_Find(Transform parent, string name) => parent.Find("Spot · " + name);
+
         private static void Spot(Transform parent, string name, Vector3 pos, Quaternion? rot = null, float scale = 1f, GameObject target = null)
         {
             var t = new GameObject("Spot · " + name).transform;
@@ -219,7 +231,8 @@ namespace SaturdayStudio.EditorTools
                 { "Bottle", new[] { new Vector3(2.45f, counter, 0.0f) } },
                 { "Phone", new[] { new Vector3(0.95f, coffee, -4.95f) } },
                 { "Vase", new[] { new Vector3(0.85f, coffee, -5.4f) } },
-                { "Pillow", new[] { new Vector3(2.35f, 0.55f, -4.75f), new Vector3(-3.55f, 0.72f, -5.45f) } },
+                // flat on the sofa seat and on the bed (they settle and rest at runtime)
+                { "Pillow", new[] { new Vector3(2.2f, 0.42f, -5.45f), new Vector3(-2.55f, 0.82f, -5.6f) } },
                 { "Laundry Basket", new[] { new Vector3(-1.3f, 0.01f, -6.3f) } },
                 { "Clothes Lavender", new[] { new Vector3(-1.3f, 0.07f, -6.3f) } },
                 { "Clothes Teal", new[] { new Vector3(-1.3f, 0.14f, -6.3f) } },

@@ -5,34 +5,57 @@ using UnityEngine;
 namespace SaturdayStudio
 {
     /// <summary>
-    /// The hands you see. VR: Meta's own hand models (the Interaction SDK hands, driven by controllers or hand
-    /// tracking) are recoloured to a visible skin tone. Desktop: a simple hand in the lower right of the view.
-    /// In VS2 they turn grimy after touching dirty things — brown tint plus dirt on the knuckles — and get clean under the tap.
+    /// The hands you see: the textured hand model from VR_3d_ASSETS/HANDs (right hand, mirrored for the left), baked by
+    /// Saturday Studio → Hands → Build Hand Assets into Resources/Hands.
+    /// VR: each hand follows Meta's tracked wrist (controllers or hand tracking) and Meta's own hand meshes are hidden.
+    /// Desktop: both hands sit low in the view.
+    /// The skin shows what the OCD mind feels: grime that spreads from the fingertips (Dirt), a wet shine after washing (Wet),
+    /// red, raw skin after too much washing (Raw), soap foam (Foam) and shaking hands when anxiety is high (Tremor).
     /// </summary>
     public class VirtualHands : MonoBehaviour
     {
         public static VirtualHands Instance { get; private set; }
 
-        private static readonly Color Skin = new Color(0.86f, 0.66f, 0.54f);
-        private static readonly Color SkinShade = new Color(0.7f, 0.5f, 0.4f);
-        private static readonly Color Grime = new Color(0.33f, 0.24f, 0.15f);
+        private const float ModelHandLength = 0.074f; // wrist → middle knuckle of the baked mesh
 
-        private static readonly int ColorTop = Shader.PropertyToID("_ColorTop");
-        private static readonly int ColorBottom = Shader.PropertyToID("_ColorBottom");
-        private static readonly int Opacity = Shader.PropertyToID("_Opacity");
+        private static readonly int DetailMask = Shader.PropertyToID("_DetailMask");
+        private static readonly int DetailScale = Shader.PropertyToID("_DetailAlbedoMapScale");
+        private static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
+        private static readonly int Smoothness = Shader.PropertyToID("_Smoothness");
 
+        private class Hand
+        {
+            public bool Right;
+            public Transform Root, Visual;
+            public readonly List<Transform> Foam = new List<Transform>();
+            public Transform Wrist, Middle, Index, Pinky; // Meta joints
+            public Transform Anchor;                     // fallback: controller anchor
+        }
+
+        private readonly Hand[] _hands = { new Hand { Right = false }, new Hand { Right = true } };
         private readonly List<Renderer> _metaHands = new List<Renderer>();
-        private readonly List<GameObject> _spots = new List<GameObject>();
-        private Material _skinMat, _dirtMat;
-        private MaterialPropertyBlock _block;
-        private float _dirt, _shownDirt;
-        private float _nextScan;
+        private Material _skin;
+        private Texture2D[] _masks;
+        private bool _ready;
+        private float _dirt, _shownDirt, _nextScan;
 
         /// <summary>0 = clean, 1 = very dirty.</summary>
-        public float Dirt
+        public float Dirt { get => _dirt; set => _dirt = Mathf.Clamp01(value); }
+        /// <summary>0..1, wet shine (fades by itself).</summary>
+        public float Wet { get; set; }
+        /// <summary>0..1, red raw skin from washing too often.</summary>
+        public float Raw { get; set; }
+        /// <summary>0..1, soap foam on the hands.</summary>
+        public float Foam { get; set; }
+        /// <summary>0..1, how much the hands shake.</summary>
+        public float Tremor { get; set; }
+
+        /// <summary>Palm centres (world), for washing and touching. Null when not available.</summary>
+        public Vector3? Palm(bool right)
         {
-            get => _dirt;
-            set => _dirt = Mathf.Clamp01(value);
+            var h = _hands[right ? 1 : 0];
+            if (h.Root == null || !h.Root.gameObject.activeInHierarchy) return null;
+            return h.Visual.TransformPoint(new Vector3(0, -0.01f, 0.05f));
         }
 
         private void Awake() => Instance = this;
@@ -41,137 +64,171 @@ namespace SaturdayStudio
         {
             // wait until we know whether this is VR or desktop mode
             yield return new WaitForSeconds(1.3f);
-            var baseMat = Resources.Load<Material>("MindGlow");
-            _skinMat = baseMat != null ? new Material(baseMat) : new Material(Shader.Find("Universal Render Pipeline/Lit"));
-            _skinMat.DisableKeyword("_EMISSION");
-            _skinMat.SetColor("_EmissionColor", Color.black);
-            _skinMat.color = Skin;
-            _skinMat.SetFloat("_Smoothness", 0.35f);
-            _dirtMat = new Material(_skinMat) { color = Grime };
-            _block = new MaterialPropertyBlock();
+            var baseMat = Resources.Load<Material>("Hands/HandSkin");
+            var left = Resources.Load<Mesh>("Hands/HandLeft");
+            var right = Resources.Load<Mesh>("Hands/HandRight");
+            if (baseMat == null || left == null || right == null)
+            {
+                Debug.LogWarning("[VirtualHands] hand assets missing: run Saturday Studio → Hands → Build Hand Assets");
+                yield break;
+            }
+            _skin = new Material(baseMat);
+            _masks = new Texture2D[4];
+            for (int i = 0; i < 4; i++) _masks[i] = Resources.Load<Texture2D>("Hands/DirtMask" + i);
+            var foamMat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { color = new Color(0.97f, 0.98f, 1f) };
+            foamMat.SetFloat("_Smoothness", 0.85f);
+
+            foreach (var h in _hands)
+            {
+                h.Root = new GameObject(h.Right ? "Right Hand" : "Left Hand").transform;
+                h.Visual = new GameObject("Hand Mesh").transform;
+                h.Visual.SetParent(h.Root, false);
+                h.Visual.gameObject.AddComponent<MeshFilter>().sharedMesh = h.Right ? right : left;
+                var r = h.Visual.gameObject.AddComponent<MeshRenderer>();
+                r.sharedMaterial = _skin;
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                var rng = new System.Random(h.Right ? 5 : 9);
+                for (int i = 0; i < 16; i++)
+                {
+                    var b = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    Destroy(b.GetComponent<Collider>());
+                    b.name = "Foam";
+                    b.transform.SetParent(h.Visual, false);
+                    // around the palm, the back of the hand and between the fingers
+                    b.transform.localPosition = new Vector3(((float)rng.NextDouble() - 0.5f) * 0.08f, ((float)rng.NextDouble() - 0.5f) * 0.045f, (float)rng.NextDouble() * 0.12f);
+                    b.transform.localScale = Vector3.one * (0.012f + (float)rng.NextDouble() * 0.016f);
+                    b.GetComponent<Renderer>().sharedMaterial = foamMat;
+                    b.SetActive(false);
+                    h.Foam.Add(b.transform);
+                }
+            }
 
             if (MindInput.Desktop)
             {
                 var cam = MindInput.Head;
-                if (cam != null)
+                foreach (var h in _hands)
                 {
-                    var h = BuildDesktopHand(cam);
-                    h.localPosition = new Vector3(0.2f, -0.2f, 0.38f);
-                    h.localRotation = Quaternion.Euler(15, -20, 0);
+                    h.Root.SetParent(cam, false);
+                    h.Root.localPosition = new Vector3(h.Right ? 0.15f : -0.15f, -0.145f, 0.27f);
+                    h.Root.localRotation = Quaternion.Euler(16, h.Right ? -12 : 12, h.Right ? -14 : 14); // back of the hand up, fingers forward
                 }
             }
+            _ready = true;
         }
 
-        // ---------- VR: Meta's hands ----------
+        // ---------- VR: follow Meta's joints ----------
 
-        /// <summary>Finds the Interaction SDK hand meshes and puts dirt blobs on their knuckle and finger joints.</summary>
-        private void ScanMetaHands()
+        private void Scan()
         {
             _metaHands.Clear();
             foreach (var r in FindObjectsByType<SkinnedMeshRenderer>(FindObjectsInactive.Include))
             {
                 var m = r.sharedMaterial;
-                if (m == null || m.shader == null || !m.shader.name.Contains("OculusHand")) continue;
-                _metaHands.Add(r);
+                if (m != null && m.shader != null && m.shader.name.Contains("OculusHand")) _metaHands.Add(r);
             }
-            if (_spots.Count > 0) return;
-            var bones = new[] { "index1", "index2", "middle1", "middle2", "ring1", "ring2", "pinky1", "thumb2", "thumb3", "index3" };
-            foreach (var t in FindObjectsByType<Transform>(FindObjectsInactive.Include))
+            foreach (var h in _hands)
             {
-                string n = t.name.ToLower();
-                if (!(n.StartsWith("b_l_") || n.StartsWith("b_r_"))) continue;
-                foreach (var b in bones)
+                string p = h.Right ? "b_r_" : "b_l_";
+                h.Wrist = h.Middle = h.Index = h.Pinky = null;
+                foreach (var t in FindObjectsByType<Transform>())
                 {
-                    if (!n.EndsWith(b)) continue;
-                    var spot = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    Destroy(spot.GetComponent<Collider>());
-                    spot.name = "Dirt";
-                    spot.transform.SetParent(t, false);
-                    spot.transform.localPosition = Vector3.zero;
-                    spot.transform.localScale = Vector3.one * 0.019f; // a little thicker than the finger, so it shows as a smear
-                    var sr = spot.GetComponent<Renderer>();
-                    sr.sharedMaterial = _dirtMat;
-                    sr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    spot.SetActive(false);
-                    _spots.Add(spot);
+                    string n = t.name;
+                    if (!n.StartsWith(p) || !t.gameObject.activeInHierarchy) continue;
+                    if (n == p + "wrist" && h.Wrist == null) h.Wrist = t;
                 }
+                if (h.Wrist != null)
+                {
+                    foreach (var t in h.Wrist.GetComponentsInChildren<Transform>())
+                    {
+                        if (t.name == p + "middle1") h.Middle = t;
+                        else if (t.name == p + "index1") h.Index = t;
+                        else if (t.name == p + "pinky1") h.Pinky = t;
+                    }
+                }
+                var anchor = GameObject.Find(h.Right ? "RightHandAnchor" : "LeftHandAnchor");
+                h.Anchor = anchor != null ? anchor.transform : null;
             }
         }
 
-        private void TintMetaHands(float dirt)
+        private static Quaternion Frame(Vector3 wrist, Vector3 middle, Vector3 index, Vector3 pinky, bool right)
         {
-            foreach (var r in _metaHands)
-            {
-                if (r == null) continue;
-                r.GetPropertyBlock(_block);
-                _block.SetColor(ColorTop, Color.Lerp(Skin, Grime, dirt * 0.7f));
-                _block.SetColor(ColorBottom, Color.Lerp(SkinShade, Grime, dirt * 0.8f));
-                _block.SetFloat(Opacity, 1f);
-                r.SetPropertyBlock(_block);
-            }
+            var f = (middle - wrist).normalized;
+            var lat = Vector3.ProjectOnPlane(index - pinky, f).normalized;
+            var up = Vector3.Cross(f, lat) * (right ? -1 : 1); // back of the hand
+            return Quaternion.LookRotation(f, up);
         }
 
-        // ---------- desktop hand ----------
-
-        private Transform BuildDesktopHand(Transform parent)
+        private void FollowMeta(Hand h)
         {
-            var root = new GameObject("Desktop Hand").transform;
-            root.SetParent(parent, false);
-            Part(PrimitiveType.Sphere, root, new Vector3(0, 0, 0.005f), Quaternion.identity, new Vector3(0.085f, 0.03f, 0.1f));
-            Part(PrimitiveType.Capsule, root, new Vector3(0, -0.002f, 0.042f), Quaternion.Euler(0, 0, 90), new Vector3(0.024f, 0.04f, 0.022f));
-            for (int i = 0; i < 4; i++)
+            bool joints = h.Wrist != null && h.Middle != null && h.Index != null && h.Pinky != null && h.Wrist.gameObject.activeInHierarchy;
+            if (joints)
             {
-                float len = i == 0 ? 0.062f : i == 3 ? 0.05f : 0.07f;
-                Part(PrimitiveType.Capsule, root, new Vector3(-0.03f + i * 0.02f, -0.006f, 0.05f + len * 0.42f),
-                    Quaternion.Euler(98, 0, 0), new Vector3(0.0175f, len * 0.5f, 0.0175f));
+                var w = h.Wrist.position;
+                float len = Vector3.Distance(w, h.Middle.position);
+                bool valid = len > 0.03f && len < 0.2f; // joints exist but are not tracked yet: all at one point
+                h.Root.gameObject.SetActive(valid);
+                if (!valid) return;
+                h.Root.SetPositionAndRotation(w, Frame(w, h.Middle.position, h.Index.position, h.Pinky.position, h.Right));
+                h.Root.localScale = Vector3.one * Mathf.Clamp(len / ModelHandLength, 0.8f, 1.6f);
+                return;
             }
-            Part(PrimitiveType.Capsule, root, new Vector3(-0.048f, -0.008f, 0.02f), Quaternion.Euler(80, -38, 0), new Vector3(0.021f, 0.03f, 0.021f));
-
-            var rng = new System.Random(7);
-            for (int i = 0; i < 10; i++)
+            if (h.Anchor != null && h.Anchor.gameObject.activeInHierarchy)
             {
-                var spot = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                Destroy(spot.GetComponent<Collider>());
-                spot.name = "Dirt";
-                spot.transform.SetParent(root, false);
-                spot.transform.localPosition = new Vector3(((float)rng.NextDouble() - 0.5f) * 0.07f, 0.014f, ((float)rng.NextDouble() - 0.3f) * 0.12f);
-                float s = 0.012f + (float)rng.NextDouble() * 0.014f;
-                spot.transform.localScale = new Vector3(s, 0.004f, s * 1.3f);
-                spot.GetComponent<Renderer>().sharedMaterial = _dirtMat;
-                spot.SetActive(false);
-                _spots.Add(spot);
+                // no joints: hold the controller, back of the hand facing out and up
+                h.Root.gameObject.SetActive(true);
+                var a = h.Anchor;
+                var up = (a.up * 0.55f + a.right * (h.Right ? 0.85f : -0.85f)).normalized;
+                h.Root.SetPositionAndRotation(a.position - a.forward * 0.09f + a.up * 0.01f, Quaternion.LookRotation(a.forward, up));
+                h.Root.localScale = Vector3.one * 1.15f;
             }
-            return root;
+            else h.Root.gameObject.SetActive(false);
         }
 
-        private void Part(PrimitiveType type, Transform parent, Vector3 pos, Quaternion rot, Vector3 scale)
+        private void LateUpdate()
         {
-            var go = GameObject.CreatePrimitive(type);
-            Destroy(go.GetComponent<Collider>());
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = pos;
-            go.transform.localRotation = rot;
-            go.transform.localScale = scale;
-            var r = go.GetComponent<Renderer>();
-            r.sharedMaterial = _skinMat;
-            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        }
-
-        private void Update()
-        {
-            if (_skinMat == null) return;
-            if (!MindInput.Desktop && Time.time > _nextScan)
+            if (!_ready) return;
+            if (!MindInput.Desktop)
             {
-                _nextScan = Time.time + 3f; // hands can switch between controllers and hand tracking
-                ScanMetaHands();
+                if (Time.time > _nextScan)
+                {
+                    _nextScan = Time.time + 1.5f; // hands can switch between controllers and hand tracking
+                    Scan();
+                }
+                foreach (var r in _metaHands) if (r != null && r.enabled) r.enabled = false;
+                foreach (var h in _hands) FollowMeta(h);
             }
-            _shownDirt = Mathf.MoveTowards(_shownDirt, _dirt, Time.deltaTime * 1.5f);
-            _skinMat.color = Color.Lerp(Skin, Color.Lerp(Skin, Grime, 0.45f), _shownDirt);
-            TintMetaHands(_shownDirt);
-            for (int i = 0; i < _spots.Count; i++)
+
+            // skin
+            _shownDirt = Mathf.MoveTowards(_shownDirt, _dirt, Time.deltaTime * 1.2f);
+            float d = _shownDirt;
+            if (d < 0.01f) _skin.SetFloat(DetailScale, 0);
+            else
             {
-                bool on = _shownDirt > 0.05f && (i % 10) < _shownDirt * 10f;
-                if (_spots[i] != null && _spots[i].activeSelf != on) _spots[i].SetActive(on);
+                int level = Mathf.Clamp(Mathf.FloorToInt(d * 4f - 0.0001f), 0, 3);
+                if (_masks[level] != null) _skin.SetTexture(DetailMask, _masks[level]);
+                _skin.SetFloat(DetailScale, level == 0 ? Mathf.Clamp01(d / 0.25f) : 1f);
+            }
+            Wet = Mathf.MoveTowards(Wet, 0, Time.deltaTime / 25f);
+            _skin.SetFloat(Smoothness, Mathf.Lerp(0.32f, 0.88f, Wet));
+            _skin.SetColor(BaseColor, Color.Lerp(Color.white, new Color(1f, 0.66f, 0.6f), Raw));
+
+            // foam and tremor
+            float t = Time.time;
+            foreach (var h in _hands)
+            {
+                if (h.Visual == null) continue;
+                for (int i = 0; i < h.Foam.Count; i++)
+                {
+                    bool on = Foam > (i + 0.5f) / h.Foam.Count;
+                    var b = h.Foam[i];
+                    if (b.gameObject.activeSelf != on) b.gameObject.SetActive(on);
+                    if (on) b.localScale = Vector3.one * (0.014f + 0.006f * Mathf.Sin(t * 7f + i));
+                }
+                float k = Tremor * 0.004f;
+                h.Visual.localPosition = k <= 0 ? Vector3.zero : new Vector3(
+                    (Mathf.PerlinNoise(t * 14f, h.Right ? 1 : 3) - 0.5f) * k * 2,
+                    (Mathf.PerlinNoise(t * 15f, h.Right ? 5 : 7) - 0.5f) * k * 2,
+                    (Mathf.PerlinNoise(t * 13f, h.Right ? 9 : 11) - 0.5f) * k);
             }
         }
     }

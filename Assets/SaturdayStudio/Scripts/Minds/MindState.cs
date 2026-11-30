@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Text;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -17,7 +16,9 @@ namespace SaturdayStudio
         public float ZoneOutMinutes, PhoneMinutes;
         public int HandWashes, Checks, Aligns, Resists, ExtraDishWashes, Contaminations, Calms;
         public float WashMinutes, CheckMinutes, AlignMinutes;
+        public int Broken, PanicAttacks;
         public int ChoresDone, ChoresTotal;
+        public ChoreBoard.ChoreProgress Chores;
         public float EndMinute;
         public Level Level;
     }
@@ -50,7 +51,7 @@ namespace SaturdayStudio
         public static event System.Action<Mind> MindChosen;
         public static event System.Action DayEnded;
 
-        [SerializeField] private float _realMinutesForDay = 12f;
+        [SerializeField] private float _realMinutesForDay = 4f; // the whole morning takes about 4 real minutes
 
         private Mind _mind;
         private Level _level = Level.Moderate;
@@ -133,6 +134,7 @@ namespace SaturdayStudio
             var p = ChoreBoard.Progress;
             Log.ChoresDone = p.ChoresDone;
             Log.ChoresTotal = p.ChoresTotal;
+            Log.Chores = p;
             Log.EndMinute = Minute;
             Log.Level = _level;
             Results[_mind] = Log;
@@ -147,34 +149,6 @@ namespace SaturdayStudio
             NextLevel = level;
             GrabLock.Reset();
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
-        }
-
-        public static string Summary()
-        {
-            var sb = new StringBuilder();
-            sb.Append("<b>13:00 · the doorbell rings</b>\n<size=75%>Where did the three hours go?</size>\n\n");
-            if (Results.TryGetValue(Mind.ADHD, out var a))
-            {
-                sb.Append($"<color=#B9A6FF><b>VS1 · ADHD</b> ({a.Level.ToString().ToLower()})  attention drifts away</color>\n<size=75%>");
-                sb.Append($"chores done {a.ChoresDone}/{a.ChoresTotal} · finished at {ClockText(a.EndMinute)}\n");
-                sb.Append($"zoned out {a.ZoneOuts}× ({a.ZoneOutMinutes:0} min gone)\n");
-                sb.Append($"phone {a.PhonePickups}× ({a.PhoneMinutes:0} min)\n");
-                sb.Append($"pulled to another chore {a.TaskPulls}×\n");
-                sb.Append($"forgotten laundry rewashed {a.Rewashes}×</size>\n\n");
-            }
-            if (Results.TryGetValue(Mind.OCD, out var o))
-            {
-                sb.Append($"<color=#7FD1C1><b>VS2 · OCD</b> ({o.Level.ToString().ToLower()})  attention gets stuck</color>\n<size=75%>");
-                sb.Append($"chores done {o.ChoresDone}/{o.ChoresTotal} · finished at {ClockText(o.EndMinute)}\n");
-                sb.Append($"washed hands {o.HandWashes}× ({o.WashMinutes:0} min)\n");
-                sb.Append($"checked stove / door / washer {o.Checks}× ({o.CheckMinutes:0} min)\n");
-                sb.Append($"straightened things {o.Aligns}× ({o.AlignMinutes:0} min)\n");
-                sb.Append($"dishes washed again {o.ExtraDishWashes}× · urges resisted {o.Resists}× · calmed down {o.Calms}×</size>\n\n");
-            }
-            sb.Append(Results.Count < 2
-                ? "<size=70%>Not laziness. Not tidiness.\nUse the menu to live the same morning through the other mind.</size>"
-                : "<size=70%>The same chores fail for opposite reasons:\ntime lost between tasks, and time lost inside them.</size>");
-            return sb.ToString();
         }
     }
 
@@ -220,6 +194,7 @@ namespace SaturdayStudio
             go.AddComponent<ClothesMaker>();
             go.AddComponent<AdhdBehaviours>();
             go.AddComponent<OcdBehaviours>();
+            go.AddComponent<Soundscape>();
         }
     }
 }

@@ -68,6 +68,9 @@ namespace SaturdayStudio
             MindState.MindChosen += OnChosen;
             WasherMachine.Started += OnWasherStarted;
             SinkZone.ExtraWashNeeded = d => _active && d.ExtraWashes > 0;
+            Soundscape.StreetEvent += OnStreetSound;
+            Breakable.Broke += OnBroke;
+            Breakable.ShardCollected += OnShardCollected;
         }
 
         private void OnDestroy()
@@ -76,6 +79,9 @@ namespace SaturdayStudio
             WasherMachine.Started -= OnWasherStarted;
             SinkZone.ExtraWashDone -= OnExtraWash;
             SinkZone.ExtraWashNeeded = null;
+            Soundscape.StreetEvent -= OnStreetSound;
+            Breakable.Broke -= OnBroke;
+            Breakable.ShardCollected -= OnShardCollected;
         }
 
         private void OnChosen(Mind m)
@@ -97,8 +103,11 @@ namespace SaturdayStudio
             SinkZone.ExtraWashDone += OnExtraWash;
 
             // wash hands under the tap
-            _tap = Hotspot.Create("Wash Hands", SinkZone.TapPosition, 0.16f, "Wash your hands", "Washing your hands…", 2.5f,
-                WashHands, () => _active && _ms.Running);
+            _tap = Hotspot.Create("Wash Hands", SinkZone.TapPosition, 0.18f, "Wash your hands", "Washing your hands…", 0.6f,
+                () => { if (!_washing) StartCoroutine(WashRitual()); }, () => _active && _ms.Running && !_washing);
+            _breath = Sfx.Loop(gameObject, Sfx.PanicBreath, 0, 1, false);
+            _ringing = Sfx.Loop(gameObject, Sfx.Ringing, 0, 1, false);
+            _scrub = Sfx.Loop(gameObject, Sfx.Scrub, 0, 1, false);
 
             _stove = AddCheck("Stove", Spots.Pos("Stove", new Vector3(-1.9f, 0.86f, 1.9f)), Spots.Object("Stove", "Stove Top"),
                 new[] { "Is the stove off?", "What if it's still on?", "Check it. Just once more.", "You didn't really look, did you?" },
@@ -147,10 +156,10 @@ namespace SaturdayStudio
             rise += UpdateContamination();
             rise += UpdateChecks();
             rise += UpdateCrooked();
+            rise += UpdateAlert();
+            rise += Breakable.Shards.Count > 0 ? 2.5f : 0f;
 
             // the dirt fades from the hands while they are under the tap
-            if (_tap != null && _tap.InUse && VirtualHands.Instance != null)
-                VirtualHands.Instance.Dirt = Mathf.Min(VirtualHands.Instance.Dirt, 1f - _tap.Progress01);
 
             // calm down: B twice quickly (desktop F twice) starts a slow breath that lowers the anxiety
             if (MindInput.CalmDoubleTap() && !_calming && Time.time > _calmReadyAt) StartCoroutine(Calm());
@@ -190,6 +199,7 @@ namespace SaturdayStudio
                 MindPost.Instance.Narrow = Mathf.InverseLerp(25f, 100f, _ms.Anxiety); // calm = clear view
                 MindPost.Instance.Dirt = _handsDirty ? 1 : 0;
             }
+            UpdatePanic();
             Heartbeat();
 
             if (_handsDirty && !_tap.InUse)
@@ -208,14 +218,19 @@ namespace SaturdayStudio
                 if (held && !wasHeld) OnTouched(rb);
                 if (held) _heldLastFrame.Add(rb); else _heldLastFrame.Remove(rb);
             }
-            return _handsDirty ? 3.5f : 0f;
+            if (!_handsDirty) return 0f;
+            // it spreads: the grime creeps further over the hands the longer they stay dirty
+            if (VirtualHands.Instance != null && !_washing) VirtualHands.Instance.Dirt += 0.012f * _sensitivity * Time.deltaTime;
+            return 5.5f;
         }
 
         private void OnTouched(Rigidbody rb)
         {
             var dish = rb.GetComponent<Dish>();
             var garment = rb.GetComponent<Garment>();
-            bool dirtyThing = (dish != null && dish.IsDirty) || (garment != null && garment.Current == Garment.State.Dirty) || _smudged.Contains(rb);
+            string n = rb.name;
+            bool trash = n.Contains("Crumpled") || n.Contains("Can") || n.Contains("Sock") || n.Contains("Takeaway") || n.Contains("Chips");
+            bool dirtyThing = (dish != null && dish.IsDirty) || (garment != null && garment.Current == Garment.State.Dirty) || _smudged.Contains(rb) || trash;
             if (dirtyThing)
             {
                 if (VirtualHands.Instance != null) VirtualHands.Instance.Dirt += _smudged.Contains(rb) ? 0.3f : 0.45f;
@@ -255,20 +270,190 @@ namespace SaturdayStudio
             mark.GetComponent<Renderer>().sharedMaterial = m;
         }
 
-        private void WashHands()
+        // ---------- the washing ritual ----------
+
+        private bool _washing;
+        private AudioSource _breath, _ringing, _scrub;
+        private float _panicShown;
+        private bool _inPanic;
+
+        /// <summary>Are the hands (VR) or the player (desktop) still at the sink?</summary>
+        private bool AtSink()
         {
-            SinkZone.ShowWater(0.2f);
-            MindAudio.PlayAt(MindAudio.Water, _tap.transform.position, 0.7f);
-            _handsDirty = false;
-            if (VirtualHands.Instance != null) VirtualHands.Instance.Dirt = 0;
-            _ms.Log.HandWashes++;
-            _ms.Log.WashMinutes += 5f;
-            _ms.AddMinutes(5f);
-            _ms.Anxiety = Mathf.Max(5f, _ms.Anxiety - 40f);
-            _calmUntil = Time.time + 6f;
-            // relief, but the next trigger comes faster
-            _sensitivity = Mathf.Min(2.2f, _sensitivity * 1.2f);
-            MindHud.Say(_ms.Log.HandWashes == 1 ? "Better. …For now." : "Clean. Was it long enough, though?", 3f);
+            if (MindInput.Desktop) return Vector3.Distance(MindInput.FlatHead(), new Vector3(SinkZone.TapPosition.x, 0, SinkZone.TapPosition.z)) < 1.4f;
+            return MindInput.HandNear(SinkZone.TapPosition, 0.3f);
+        }
+
+        /// <summary>
+        /// Soap, scrub, rinse — and again, because it doesn't feel clean yet (mild 1 · moderate 2 · severe 3 rounds,
+        /// one more after the third wash of the morning). Leave in the middle and the dirt comes back.
+        /// Every full wash brings relief, makes the next trigger come faster, and leaves the skin redder.
+        /// </summary>
+        private IEnumerator WashRitual()
+        {
+            _washing = true;
+            var hands = VirtualHands.Instance;
+            int rounds = (MindState.CurrentLevel == Level.Mild ? 1 : MindState.CurrentLevel == Level.Severe ? 3 : 2) + (_ms.Log.HandWashes >= 3 ? 1 : 0);
+            float startDirt = hands != null ? Mathf.Max(hands.Dirt, 0.25f) : 1f;
+            bool done = true;
+            _scrub.volume = 0.75f;
+            _scrub.Play();
+            for (int r = 0; r < rounds && done; r++)
+            {
+                const float len = 3.6f;
+                for (float t = 0; t < len; t += Time.deltaTime)
+                {
+                    if (!AtSink()) { done = false; break; }
+                    SinkZone.ShowWater(0.2f);
+                    float k = t / len;
+                    if (hands != null)
+                    {
+                        hands.Foam = k < 0.65f ? Mathf.Clamp01(k / 0.35f) : Mathf.Clamp01((1 - k) / 0.35f); // lather, then rinse
+                        hands.Wet = 1;
+                        // the dirt washes off… but on every round but the last, not all of it
+                        float left = r < rounds - 1 ? Mathf.Lerp(0.45f, 0.2f, r / (float)rounds) * startDirt : 0;
+                        hands.Dirt = Mathf.Lerp(hands.Dirt, left, Time.deltaTime * 1.3f);
+                    }
+                    if (Time.frameCount % 20 == 0) MindInput.Buzz(0.12f, 0.04f, true, true);
+                    yield return null;
+                }
+                if (!done) break;
+                _ms.AddMinutes(3f);
+                _ms.Log.WashMinutes += 3f;
+                if (r < rounds - 1)
+                {
+                    // "not clean yet": a flash of the dirt coming back, a thump of the heart, and it starts again
+                    if (hands != null) hands.Dirt = Mathf.Max(hands.Dirt, 0.35f * startDirt + 0.1f);
+                    MindAudio.Play2D(MindAudio.Whisper, 0.7f);
+                    MindAudio.Play2D(MindAudio.Heartbeat, 0.9f);
+                    if (MindPost.Instance != null) MindPost.Instance.Beat(1f);
+                    _ms.Anxiety += 6f * _sensitivity;
+                }
+            }
+            _scrub.Stop();
+            if (hands != null) hands.Foam = 0;
+
+            if (!done)
+            {
+                // stopped halfway: it's still on them
+                if (hands != null) hands.Dirt = Mathf.Max(hands.Dirt, 0.5f * startDirt);
+                _ms.Anxiety += 15f * _sensitivity;
+                MindAudio.Play2D(MindAudio.Whisper, 0.8f);
+                MindInput.Buzz(0.5f, 0.2f, true, true);
+            }
+            else
+            {
+                MindAudio.Play2D(MindAudio.Chime, 0.4f);
+                _handsDirty = false;
+                if (hands != null)
+                {
+                    hands.Dirt = 0;
+                    hands.Raw = Mathf.Min(0.85f, hands.Raw + 0.14f * MindState.Intensity); // washed raw
+                }
+                _ms.Log.HandWashes++;
+                _ms.Anxiety = Mathf.Max(5f, _ms.Anxiety - 40f);
+                _calmUntil = Time.time + 6f;
+                // relief, but the next trigger comes faster
+                _sensitivity = Mathf.Min(2.4f, _sensitivity * 1.2f);
+            }
+            _washing = false;
+        }
+
+        // ---------- panic: what dirty hands feel like ----------
+
+        private void UpdatePanic()
+        {
+            float a = _ms.Anxiety;
+            float target = _handsDirty || Breakable.Shards.Count > 0 ? Mathf.InverseLerp(25f, 90f, a) : Mathf.InverseLerp(55f, 100f, a);
+            if (_washing || _calming) target *= 0.5f;
+            _panicShown = Mathf.MoveTowards(_panicShown, target, Time.deltaTime * 0.6f);
+            float p = _panicShown;
+            if (MindPost.Instance != null) MindPost.Instance.Panic = p;
+            if (VirtualHands.Instance != null) VirtualHands.Instance.Tremor = Mathf.Clamp01((p - 0.15f) * 1.4f);
+            SetLoop(_breath, p > 0.3f ? Mathf.Lerp(0.15f, 0.7f, (p - 0.3f) / 0.7f) : 0);
+            SetLoop(_ringing, p > 0.55f ? (p - 0.55f) * 0.9f : 0);
+            if (a > 80f && !_inPanic)
+            {
+                _inPanic = true;
+                _ms.Log.PanicAttacks++;
+                MindInput.Buzz(0.9f, 0.4f, true, true);
+                if (MindPost.Instance != null) MindPost.Instance.Beat(1.5f);
+            }
+            else if (a < 60f) _inPanic = false;
+        }
+
+        private static void SetLoop(AudioSource s, float volume)
+        {
+            if (s == null) return;
+            s.volume = Mathf.MoveTowards(s.volume, volume, Time.deltaTime * 0.8f);
+            if (s.volume > 0.01f && !s.isPlaying) s.Play();
+            else if (s.volume <= 0.01f && s.isPlaying) s.Stop();
+        }
+
+        // ---------- hyper-alert: dirt and danger are noticed everywhere ----------
+
+        private float _nextScanAlert;
+        private float _alertRise;
+
+        private float UpdateAlert()
+        {
+            if (Time.time < _nextScanAlert) return _alertRise;
+            _nextScanAlert = Time.time + 0.25f;
+            _alertRise = 0;
+            var sick = new Color(0.55f, 0.6f, 0.15f);
+            foreach (var rb in _grabbables)
+            {
+                if (rb == null || !rb.gameObject.activeInHierarchy || GrabState.IsHeld(rb)) continue;
+                var dish = rb.GetComponent<Dish>();
+                var g = rb.GetComponent<Garment>();
+                string n = rb.name;
+                bool dirty = (dish != null && dish.IsDirty) || (g != null && g.Current == Garment.State.Dirty) || _smudged.Contains(rb)
+                             || n.Contains("Crumpled") || n.Contains("Can") || n.Contains("Sock") || n.Contains("Takeaway") || n.Contains("Chips");
+                if (!dirty || !MindInput.LookingAt(rb.position, 40f, 2.4f)) continue;
+                Glow.On(rb.gameObject, sick, 0.35f); // the eye goes straight to it
+                _alertRise += 0.5f;
+            }
+            foreach (var shard in Breakable.Shards)
+                if (shard != null) Glow.On(shard, new Color(1f, 0.25f, 0.2f), 0.35f);
+            return _alertRise = Mathf.Min(_alertRise, 3f);
+        }
+
+        private void OnStreetSound(string kind, Vector3 pos)
+        {
+            if (!_active || _ms == null || !_ms.Running) return;
+            if (kind != "horn" && kind != "siren" && kind != "dog") return;
+            // startle: the heart jumps, and the doubts wake up ("a siren… did I leave the stove on?")
+            _ms.Anxiety += 6f * _sensitivity;
+            if (MindPost.Instance != null) MindPost.Instance.Beat(1.2f);
+            MindInput.Buzz(0.5f, 0.12f, true, true);
+            var c = kind == "siren" ? _stove : _door;
+            if (c != null) { c.Armed = true; c.CertainUntil = Mathf.Min(c.CertainUntil, Time.time); }
+        }
+
+        private Vector3 _brokeAt;
+
+        private void OnBroke(Dish dish, Vector3 at, List<GameObject> shards)
+        {
+            if (!_active || _ms == null || !_ms.Running) return;
+            _brokeAt = at;
+            _ms.Anxiety += 25f * _sensitivity;
+            if (MindPost.Instance != null) MindPost.Instance.Beat(1.6f);
+            MindInput.Buzz(1f, 0.35f, true, true);
+            MindAudio.Play2D(MindAudio.Whisper, 0.9f);
+        }
+
+        private Check _floor;
+
+        private void OnShardCollected(int left)
+        {
+            if (!_active || left > 0) return;
+            // all of them? …were they? Tiny pieces could be anywhere.
+            _ms.Anxiety = Mathf.Max(5f, _ms.Anxiety - 15f);
+            if (_floor == null)
+                _floor = AddCheck("Floor", new Vector3(_brokeAt.x, 0.15f, _brokeAt.z), null,
+                    new[] { "Did I get every piece?", "Someone could cut their foot.", "Check the floor again." }, "Nothing there. …I think.");
+            _floor.Armed = true;
+            _floor.CertainUntil = Time.time + 12f / MindState.Intensity;
         }
 
         private void OnExtraWash(Dish d)
@@ -304,7 +489,7 @@ namespace SaturdayStudio
                 }
                 if (!c.Doubting) continue;
 
-                rise += 4f;
+                rise += 5f;
                 if (c.GlowTarget != null) Glow.On(c.GlowTarget, new Color(1f, 0.55f, 0.35f), 0.4f);
                 if (Time.time >= c.NextWhisper)
                 {
@@ -321,7 +506,7 @@ namespace SaturdayStudio
         {
             MindAudio.PlayAt(MindAudio.Tick, c.Position, 1f);
             c.Doubting = false;
-            c.CertainUntil = Time.time + 20f / MindState.Intensity;   // certainty fades (mild 40 s · moderate 20 s · severe 12 s)
+            c.CertainUntil = Time.time + 15f / MindState.Intensity;   // certainty fades (mild 30 s · moderate 15 s · severe 9 s)
             _ms.Log.Checks++;
             _ms.Log.CheckMinutes += 3f;
             _ms.AddMinutes(3f);
@@ -440,9 +625,10 @@ namespace SaturdayStudio
         {
             if (Time.time < _nextBeat) return;
             float a = _ms.Anxiety / 100f;
-            _nextBeat = Time.time + Mathf.Lerp(1.15f, 0.42f, a);
+            _nextBeat = Time.time + Mathf.Lerp(1.05f, 0.36f, a);
             if (a < 0.18f) return;
-            MindAudio.Play2D(MindAudio.Heartbeat, Mathf.Lerp(0.15f, 0.85f, a));
+            MindAudio.Play2D(MindAudio.Heartbeat, Mathf.Lerp(0.15f, 0.95f, a));
+            if (MindPost.Instance != null) MindPost.Instance.Beat(a);
             MindInput.Buzz(Mathf.Lerp(0.15f, 0.7f, a), 0.07f, true, true);
         }
     }

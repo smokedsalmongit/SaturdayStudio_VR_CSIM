@@ -19,17 +19,31 @@ WASD walk · Shift run · mouse look · E or click: pick up / drop / use · Q or
 ## Two minds: VS1 ADHD · VS2 OCD
 A **start menu** stands in front of you: choose **VS1 · ADHD** or **VS2 · OCD**, a level (**mild / moderate / severe**), then **Start**
 (VR: point the ray and press the trigger, or touch a button · desktop: aim + E). Same room, same four chores, only the mind changes.
-The **wall clock** in the kitchen shows the time (10:00 → 13:00, about 12 real minutes); the **TV** shows the to-do list with progress bars
-and the controls for the chosen mind. No text pops up in front of your eyes. At 13:00 the doorbell rings, the TV shows where the time went,
+A **clock standing on top of the TV** shows the time (10:00 → 13:00, about **4 real minutes**); the **TV** shows the to-do list with progress bars
+and the controls for the chosen mind. The TV is the only written text in the apartment (no wall note, washer display, watch or desktop hints).
+At 13:00 (or when everything is done) the doorbell rings and a **result page** appears on the TV and then, larger, in the intro room:
+a bar per chore, a stacked bar of where the three hours went (phone / zoning out, or washing / checking / straightening, vs. chores), and the key counts,
 and the menu returns to play again.
 
 | | VS1 · ADHD – attention drifts away | VS2 · OCD – attention gets stuck |
 |---|---|---|
 | What happens | Slow start on boring dishes · zone-outs (blur + grey, clock ×4, can't grab) · other chores glow and call · phone buzzes and steals 15–30 min · washer beep is easy to miss; laundry left 50 min must be rewashed | Dirty things make the hands feel contaminated, and it spreads · washing hands calms only briefly · doubt about stove / door / washer (certainty fades after 20 s) · crooked things pull at you · dishes "still don't feel clean" |
-| VR controls | **A** ×3: snap back · raise **left wrist** to your eyes: watch | Hands under the **tap**: wash (the dirt fades off your hands) · hand on **stove knobs / door / washer door**: check · hand next to a crooked object: straighten · hold **B**: resist · **B twice**: calm down (two slow breaths) |
-| Desktop keys | **R** ×3: snap back · hold **T**: watch | **E** at tap / stove / door / washer · **G**: straighten · hold **F**: resist · **F twice**: calm down |
+| VR controls | **A** ×3: snap back | Hands under the **tap**: wash (the dirt fades off your hands) · hand on **stove knobs / door / washer door**: check · hand next to a crooked object: straighten · hold **B**: resist · **B twice**: calm down (two slow breaths) |
+| Desktop keys | **R** ×3: snap back | **E** at tap / stove / door / washer · **G**: straighten · hold **F**: resist · **F twice**: calm down |
 
 Code: `Assets/SaturdayStudio/Scripts/Minds/`.
+
+**Feel the difference.** VS1 · ADHD: when the phone rings the whole flat blurs and greys and only the phone stays sharp;
+look at it and 20–30 minutes vanish into the feed; street noises pull you out of the window. VS2 · OCD: dirty hands
+show real grime that spreads from the fingertips; panic builds (heartbeat, fast breathing, ringing ears, a red,
+grainy, pulsing tunnel, shaking hands); washing is a ritual: soap, scrub, rinse, and again (1–3 rounds), and stopping
+halfway brings the dirt back; skin turns red after many washes; dirt and trash catch your eye; a horn or siren wakes the doubts.
+Plates, bowls and mugs **shatter** when dropped: pick up every piece (hand on it / E), and OCD keeps asking whether you got them all.
+
+**Hands:** the textured hand model (`VR_3d_ASSETS/HANDs`, right hand, mirrored for the left), baked by
+*Saturday Studio → Hands → Build Hand Assets* into `Resources/Hands` (it follows Meta's tracked wrist; fingers don't bend).
+**Sound:** all synthesised in code: street ambience through the balcony, cars, horns, a siren, birds, voices, a dog,
+footsteps, water, the washer, and pick-up / impact sounds per material (`Soundscape.cs`, `Sfx.cs`).
 
 ## Chores
 - Carry the dirty dishes to the sink to wash them
@@ -37,7 +51,7 @@ Code: `Assets/SaturdayStudio/Scripts/Minds/`.
 - Put the dirty clothes from the laundry basket into the washing machine; after the wash they come out on top of the machine, wet
 - Hang the wet clothes on the drying rack by the window; they dry after a few seconds
 - Put the clean dishes in the drying rack next to the sink
-- Clean the floor: hold the cleaning rag (by the sink) on each stain (ADHD only; the OCD morning has no stains)
+- Clean the floor: put the scrubbing brush (by the kitchen) on each stain; it shrinks as you scrub, faster if you rub back and forth (ADHD only; the OCD morning has no stains)
 
 The note on the wall tracks progress. All grabbable objects are custom procedural meshes (`Assets/SaturdayStudio/Meshes`).
 

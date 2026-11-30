@@ -71,6 +71,7 @@ namespace SaturdayStudio
         {
             MindState.MindChosen -= OnChosen;
             WasherMachine.Finished -= OnWasherFinished;
+            Soundscape.StreetEvent -= OnStreetSound;
         }
 
         private void OnChosen(Mind m)
@@ -78,9 +79,11 @@ namespace SaturdayStudio
             if (m != Mind.ADHD) return;
             _active = true;
             _ms.Interest = 65;
-            _nextZoneCheck = Time.time + 25f / K;
-            _nextPull = Time.time + 40f / K;
-            _nextBuzz = Time.time + 55f / K;
+            // sooner and more often than before: the drift has to be felt within the first minute
+            _nextZoneCheck = Time.time + 18f / K;
+            _nextPull = Time.time + 25f / K;
+            _nextBuzz = Time.time + 28f / K;
+            Soundscape.StreetEvent += OnStreetSound;
             foreach (var d in FindObjectsByType<Dish>())
             {
                 if (d.Body == null) continue;
@@ -179,7 +182,7 @@ namespace SaturdayStudio
 
             if (Time.time < _nextZoneCheck || Time.time < _zoneCooldownUntil || _scrolling) return;
             _nextZoneCheck = Time.time + 1f;
-            float chance = (0.012f + (1 - _ms.Interest / 100f) * 0.07f) * K;
+            float chance = (0.016f + (1 - _ms.Interest / 100f) * 0.09f) * K;
             if (Random.value < chance) StartZoneOut();
         }
 
@@ -223,7 +226,7 @@ namespace SaturdayStudio
                 return;
             }
             if (Time.time < _nextPull) return;
-            _nextPull = Time.time + Random.Range(35f, 55f) / K;
+            _nextPull = Time.time + Random.Range(24f, 40f) / K;
 
             var options = new List<(GameObject go, string line)>();
             var p = ChoreBoard.Progress;
@@ -251,33 +254,57 @@ namespace SaturdayStudio
 
         private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0, v.z);
 
-        // ---------- phone pull ----------
+        // ---------- phone pull: it rings, everything else blurs, and it is very hard to look away ----------
+
+        private PhoneScreen _screen;
+        private int _ignored;
+        private bool _ringIgnored;
 
         private void UpdatePhone()
         {
             if (_phone == null || _scrolling) return;
+            if (_screen == null) _screen = PhoneScreen.On(_phone);
+            var post = MindPost.Instance;
             if (Time.time >= _nextBuzz && Time.time > _buzzUntil)
             {
-                _buzzUntil = Time.time + 12f;
-                _nextBuzz = Time.time + Random.Range(70f, 110f) / K;
+                _buzzUntil = Time.time + 11f;
+                // ignore it and it comes back sooner
+                _nextBuzz = Time.time + Random.Range(45f, 75f) / K * (_ignored > 0 ? 0.6f : 1f);
                 _lookTime = 0;
-                StartCoroutine(BuzzPattern());
+                _ringIgnored = false;
+                StartCoroutine(RingPattern());
             }
-            if (Time.time > _buzzUntil) return;
+            if (Time.time > _buzzUntil)
+            {
+                if (_screen != null) _screen.Mode = PhoneScreen.State.Off;
+                if (post != null) post.PhoneFocus = 0;
+                return;
+            }
 
-            Glow.On(_phone.gameObject, new Color(0.7f, 0.85f, 1f), 0.3f);
-            bool looking = MindInput.LookingAt(_phone.position, 14f, 4f);
-            _lookTime = looking ? _lookTime + Time.deltaTime : 0;
-            if (_lookTime > 1.5f || GrabState.IsHeld(_phone)) StartCoroutine(Scroll());
+            _screen.Mode = PhoneScreen.State.Ringing;
+            Glow.On(_phone.gameObject, new Color(0.7f, 0.85f, 1f) * 2.2f, 0.3f);
+            // the whole room slides out of focus; only the phone stays sharp
+            var head = MindInput.Head;
+            if (post != null && head != null)
+            {
+                float ring = Mathf.Clamp01(1 - (_buzzUntil - Time.time - 9.5f) / 1.5f); // eases in over 1.5 s
+                post.PhoneFocus = Mathf.Lerp(0.55f, 1f, Mathf.Clamp01(K / 1.6f)) * ring;
+                post.FocusDistance = Vector3.Distance(head.position, _phone.position);
+            }
+            bool looking = MindInput.LookingAt(_phone.position, 25f, 6f);
+            _lookTime = looking ? _lookTime + Time.deltaTime : Mathf.Max(0, _lookTime - Time.deltaTime * 0.5f);
+            if (_lookTime > 0.9f / Mathf.Max(0.6f, K) || GrabState.IsHeld(_phone)) { _ignored = 0; StartCoroutine(Scroll()); }
+            else if (Time.time > _buzzUntil - 0.1f && !_ringIgnored) { _ringIgnored = true; _ignored++; _ms.Interest = Mathf.Max(0, _ms.Interest - 10); }
         }
 
-        private IEnumerator BuzzPattern()
+        private IEnumerator RingPattern()
         {
-            for (int i = 0; i < 3 && Time.time < _buzzUntil && !_scrolling; i++)
+            while (Time.time < _buzzUntil && !_scrolling)
             {
-                MindAudio.PlayAt(MindAudio.PhoneBuzz, _phone.position, 0.9f, 7f);
-                MindInput.Buzz(0.6f, 0.5f, true, false); // the phone "in your pocket": left controller
-                yield return new WaitForSeconds(3.5f);
+                Sfx.At(Sfx.Ringtone, _phone.position, 1f, 1f, 14f);
+                MindAudio.PlayAt(MindAudio.PhoneBuzz, _phone.position, 0.7f, 8f);
+                MindInput.Buzz(0.7f, 0.6f, true, false); // the phone "in your pocket": left controller
+                yield return new WaitForSeconds(2.6f);
             }
         }
 
@@ -287,27 +314,32 @@ namespace SaturdayStudio
             _buzzUntil = 0;
             DesktopFallbackPlayer.ForceDrop();
             _ms.Log.PhonePickups++;
-            MindHud.Say("Just one quick look…", 2.5f);
             bool wasKinematic = _phone.isKinematic;
             _phone.isKinematic = true;
             GrabLock.LockAll(true);
+            if (_screen != null) _screen.Mode = PhoneScreen.State.Feed;
+            Sfx.At(Sfx.Ping, _phone.position, 0.6f);
 
-            float minutes = Random.Range(15f, 30f) * Mathf.Lerp(0.7f, 1f, K / 1.6f);
-            float real = 5f;
+            float minutes = Random.Range(18f, 32f) * Mathf.Lerp(0.7f, 1.1f, K / 1.6f);
+            float real = Mathf.Lerp(5f, 9f, K / 1.6f);
             float startMinute = _ms.Minute;
+            var post = MindPost.Instance;
+            float nextPing = Time.time + 1.5f;
             for (float t = 0; t < real; t += Time.deltaTime)
             {
                 var head = MindInput.Head;
                 if (head != null)
                 {
-                    var target = head.position + head.forward * 0.35f - head.up * 0.08f;
+                    var target = head.position + head.forward * 0.33f - head.up * 0.07f;
                     _phone.transform.SetPositionAndRotation(target, Quaternion.LookRotation(head.up, -head.forward));
                 }
-                Glow.On(_phone.gameObject, new Color(0.7f, 0.85f, 1f), 0.3f);
+                if (post != null) { post.PhoneFocus = 1f; post.FocusDistance = 0.34f; }
+                if (Time.time > nextPing) { nextPing = Time.time + Random.Range(1.2f, 2.4f); Sfx.At(Sfx.Ping, _phone.position, 0.35f, Random.Range(0.9f, 1.2f)); }
                 _ms.AddMinutes(minutes / real * Time.deltaTime);
-                MindHud.Status($"scrolling…  {_ms.Now}");
                 yield return null;
             }
+            if (post != null) post.PhoneFocus = 0;
+            if (_screen != null) _screen.Mode = PhoneScreen.State.Off;
             _ms.Log.PhoneMinutes += _ms.Minute - startMinute;
             _ms.Interest = Mathf.Min(100, _ms.Interest + 25);
 
@@ -316,7 +348,34 @@ namespace SaturdayStudio
             _phone.isKinematic = wasKinematic;
             GrabLock.LockAll(false);
             _scrolling = false;
-            MindHud.Say($"Wait… {_ms.Now}? Where did that go?", 3.5f);
+            MindAudio.Play2D(MindAudio.Tick, 0.6f);
+        }
+
+        // ---------- street sounds pull the mind out of the window ----------
+
+        private void OnStreetSound(string kind, Vector3 pos)
+        {
+            if (!_active || _ms == null || !_ms.Running || _zoned || _scrolling) return;
+            if (kind == "car" || Random.value > 0.45f * K) return;
+            StartCoroutine(DriftToSound());
+        }
+
+        private IEnumerator DriftToSound()
+        {
+            var post = MindPost.Instance;
+            _ms.Interest = Mathf.Max(0, _ms.Interest - 8);
+            _ms.ClockSpeed = 2.5f;
+            for (float t = 0; t < 3f; t += Time.deltaTime)
+            {
+                if (_zoned) yield break;
+                if (post != null) post.ZoneOut = 0.45f * Mathf.Sin(Mathf.PI * t / 3f);
+                yield return null;
+            }
+            if (!_zoned)
+            {
+                _ms.ClockSpeed = 1f;
+                if (post != null) post.ZoneOut = 0;
+            }
         }
 
         // ---------- out of sight: forgotten laundry ----------

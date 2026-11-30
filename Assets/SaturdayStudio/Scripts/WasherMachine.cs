@@ -37,7 +37,13 @@ namespace SaturdayStudio
             if (_body != null) _bodyPos = _body.localPosition;
         }
 
-        private void Start() => Refresh();
+        private AudioSource _hum;
+
+        private void Start()
+        {
+            _hum = Sfx.Loop(_drum != null ? _drum.gameObject : gameObject, Sfx.WasherHum, 0.7f, 7f);
+            Refresh();
+        }
 
         private void OnTriggerStay(Collider other)
         {
@@ -79,6 +85,7 @@ namespace SaturdayStudio
                     _mode = Mode.Washing;
                     _timer = _washDuration;
                     Started?.Invoke(this);
+                    if (_hum != null) _hum.Play();
                     if (_drumRenderer != null) _drumRenderer.sharedMaterial = _drumWashing;
                 }
                 Refresh();
@@ -96,14 +103,15 @@ namespace SaturdayStudio
         private void Finish()
         {
             _mode = Mode.Done;
+            if (_hum != null) _hum.Stop();
             if (_body != null) _body.localPosition = _bodyPos;
             if (_drumRenderer != null) _drumRenderer.sharedMaterial = _drumIdle;
-            // spread the washed pieces over the top of the machine (2 x 2, then a second layer)
+            // the washed pieces come out into the wet-laundry basket (or on top of the machine): a small pile
             for (int i = 0; i < _load.Count; i++)
             {
                 var g = _load[i];
                 int cell = i % 4, layer = i / 4;
-                var offset = new Vector3((cell % 2 - 0.5f) * 0.28f, 0.01f + layer * 0.07f, (cell / 2 - 0.5f) * 0.26f);
+                var offset = new Vector3((cell % 2 - 0.5f) * 0.09f, 0.03f + layer * 0.07f + cell * 0.018f, (cell / 2 - 0.5f) * 0.08f);
                 g.transform.SetPositionAndRotation(_output.position + offset, _output.rotation);
                 g.gameObject.SetActive(true);
                 g.Body.isKinematic = false;

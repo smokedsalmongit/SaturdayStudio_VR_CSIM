@@ -211,21 +211,24 @@ namespace SaturdayStudio
             foreach (float dx in new[] { -0.16f, 0.16f })
                 home.Box("Rack Rail", root, Center + new Vector3(dx, 0.06f, 0), new Vector3(0.008f, 0.008f, 0.48f), metal);
             var rack = root.gameObject.AddComponent<DishRack>();
-            for (int i = 0; i < 7; i++)
+            // plates, bowls and the pan stand in a row of slots; mugs stand upside down along the side to drip
+            const int plates = 16;
+            for (int i = 0; i < plates; i++)
             {
-                float z = -0.18f + i * 0.048f;
+                float z = -0.22f + i * (0.44f / (plates - 1));
                 var slot = new GameObject("Plate Slot").transform;
                 slot.SetParent(root, false);
-                slot.SetPositionAndRotation(Center + new Vector3(-0.03f, 0.145f, z), Quaternion.Euler(90, 0, 0));
+                slot.SetPositionAndRotation(Center + new Vector3(-0.055f, 0.145f, z), Quaternion.Euler(90, 0, 0));
                 rack._plateSlots.Add(slot);
-                foreach (float dx in new[] { -0.13f, 0.07f })
-                    home.Box("Wire", root, Center + new Vector3(dx, 0.05f, z - 0.024f), new Vector3(0.006f, 0.08f, 0.006f), metal);
+                if (i % 2 == 0)
+                    foreach (float dx in new[] { -0.15f, 0.04f })
+                        home.Box("Wire", root, Center + new Vector3(dx, 0.05f, z - 0.012f), new Vector3(0.005f, 0.08f, 0.005f), metal);
             }
-            foreach (float dz in new[] { 0.17f, 0.22f })
+            for (int i = 0; i < 5; i++)
             {
                 var slot = new GameObject("Mug Slot").transform;
                 slot.SetParent(root, false);
-                slot.SetPositionAndRotation(Center + new Vector3(0.11f, 0.11f, dz - 0.03f), Quaternion.Euler(180, 0, 0)); // upside down to drip
+                slot.SetPositionAndRotation(Center + new Vector3(0.115f, 0.11f, -0.2f + i * 0.1f), Quaternion.Euler(180, 0, 0)); // upside down to drip
                 rack._mugSlots.Add(slot);
             }
 

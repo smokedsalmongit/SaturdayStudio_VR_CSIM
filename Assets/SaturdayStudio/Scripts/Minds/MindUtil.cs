@@ -303,7 +303,8 @@ namespace SaturdayStudio
 
         private void Update()
         {
-            if (_renderers == null) _renderers = GetComponentsInChildren<Renderer>();
+            // not the phone's display, smudges or foam: only the object itself glows
+            if (_renderers == null) _renderers = System.Array.FindAll(GetComponentsInChildren<Renderer>(), r => r.GetComponentInParent<PhoneScreen>() == null && r.name != "Smudge");
             bool on = Time.time < _until;
             float pulse = on ? 0.35f + 0.35f * Mathf.Sin(Time.time * 5f) : 0f;
             foreach (var r in _renderers)
