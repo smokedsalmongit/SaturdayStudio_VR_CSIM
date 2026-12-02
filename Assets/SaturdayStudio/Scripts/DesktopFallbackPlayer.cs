@@ -178,6 +178,25 @@ namespace SaturdayStudio
                     _aimedTask = null;
                 }
             }
+<<<<<<< Updated upstream
+=======
+
+            // a task exactly under the crosshair beats one the thick sphere only grazes (menu buttons sit close together)
+            float exactDist = float.MaxValue;
+            TaskClickable exactTask = null;
+            foreach (var h in Physics.RaycastAll(_cam.position, _cam.forward, Reach, ~0, QueryTriggerInteraction.Collide))
+            {
+                if (!h.collider.isTrigger || h.distance >= exactDist) continue;
+                var task = h.collider.GetComponentInParent<TaskClickable>();
+                if (task == null || task.Target == null || !task.Target.CanActivate) continue;
+                exactTask = task;
+                exactDist = h.distance;
+            }
+            if (exactTask != null && exactDist <= taskDist + 0.05f) { triggerTask = exactTask; taskDist = exactDist; }
+
+            if (solidBody != null) _aimed = solidBody;
+            else if (triggerTask != null && taskDist <= solidDist + 0.35f) _aimedTask = triggerTask;
+>>>>>>> Stashed changes
         }
 
         private WasherMachine _washer;
